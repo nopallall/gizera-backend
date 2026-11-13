@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" width="400" height="300">
+  <defs>
+    <linearGradient id="gizeraBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#00121c" />
+      <stop offset="100%" stop-color="#0c1a29" />
+    </linearGradient>
+    <linearGradient id="accentGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0752ff" />
+      <stop offset="100%" stop-color="#14f3c1" />
+    </linearGradient>
+  </defs>
+  <rect width="400" height="300" fill="url(#gizeraBg)" rx="12" />
+  <circle cx="200" cy="130" r="48" fill="#0752ff" opacity="0.12" />
+  <path d="M176 150 L192 126 L208 142 L224 118 L240 150 Z" fill="none" stroke="url(#accentGrad)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
+  <circle cx="226" cy="112" r="5" fill="#14f3c1" />
+  <rect x="172" y="104" width="56" height="52" rx="6" fill="none" stroke="#0752ff" stroke-width="2.5" stroke-dasharray="4 3" opacity="0.6" />
+  <text x="200" y="195" text-anchor="middle" font-family="system-ui, -apple-system, 'Inter', sans-serif" font-size="14" font-weight="600" fill="#94a3b8" letter-spacing="0.5">GIZERA WAWASAN</text>
+  <text x="200" y="215" text-anchor="middle" font-family="system-ui, -apple-system, 'Inter', sans-serif" font-size="11" fill="#475569">Tidak Ada Thumbnail</text>
+</svg>
+
