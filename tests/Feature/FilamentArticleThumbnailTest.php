@@ -13,12 +13,12 @@ use Livewire\Livewire;
 
 uses(RefreshDatabase::class);
 
-test('article edit and create pages utilize full width layout', function () {
+test('article edit and create pages utilize constrained width layout', function () {
     $editPage = new EditArticle;
     $createPage = new CreateArticle;
 
-    expect($editPage->getMaxContentWidth())->toBe(Width::Full)
-        ->and($createPage->getMaxContentWidth())->toBe(Width::Full);
+    expect($editPage->getMaxContentWidth())->toBe(Width::SevenExtraLarge)
+        ->and($createPage->getMaxContentWidth())->toBe(Width::SevenExtraLarge);
 });
 
 test('article edit form loads existing thumbnail with valid preview and metadata', function () {

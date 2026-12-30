@@ -10,13 +10,16 @@ class DatabaseSeeder extends Seeder
 {
     use WithoutModelEvents;
 
-    /**
-     * Seed the application's database.
-     */
     public function run(): void
     {
         $this->call([
             CategorySeeder::class,
+            IndustrySeeder::class,
+            SiteSettingSeeder::class,
+            ServiceSeeder::class,
+            ClientSeeder::class,
+            TestimonialSeeder::class,
+            FaqSeeder::class,
         ]);
 
         if (! User::where('email', 'test@example.com')->exists()) {

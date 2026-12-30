@@ -3,6 +3,7 @@
 namespace App\Http\Resources\Api\V1;
 
 use App\Models\Article;
+use App\Support\SearchExcerptGenerator;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -18,11 +19,18 @@ class ArticleResource extends JsonResource
      */
     public function toArray(Request $request): array
     {
+        $search = $request->routeIs('api.v1.articles.index')
+            ? trim((string) $request->query('search', ''))
+            : '';
+        $excerpt = $search !== ''
+            ? SearchExcerptGenerator::generate($this->excerpt, $this->content, $search)
+            : $this->excerpt;
+
         return [
             'id' => $this->id,
             'title' => $this->title,
             'slug' => $this->slug,
-            'excerpt' => $this->excerpt,
+            'excerpt' => $excerpt,
             'author_name' => $this->author_name,
             'views' => $this->views,
             'thumbnail' => $this->thumbnail_url,

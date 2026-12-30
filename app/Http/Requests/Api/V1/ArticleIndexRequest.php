@@ -3,18 +3,9 @@
 namespace App\Http\Requests\Api\V1;
 
 use Illuminate\Contracts\Validation\ValidationRule;
-use Illuminate\Foundation\Http\FormRequest;
 
-class ArticleIndexRequest extends FormRequest
+class ArticleIndexRequest extends PaginatedIndexRequest
 {
-    /**
-     * Determine if the user is authorized to make this request.
-     */
-    public function authorize(): bool
-    {
-        return true;
-    }
-
     /**
      * Get the validation rules that apply to the request.
      *
@@ -22,45 +13,21 @@ class ArticleIndexRequest extends FormRequest
      */
     public function rules(): array
     {
-        return [
-            'page' => ['nullable', 'integer', 'min:1'],
-            'per_page' => ['nullable', 'integer', 'min:1', 'max:50'],
-            'search' => ['nullable', 'string', 'max:100'],
+        return array_merge($this->baseIndexRules(), [
             'category' => ['nullable', 'string', 'max:100'],
-            'sort' => ['nullable', 'string', 'in:latest,oldest'],
-        ];
+        ]);
     }
 
     /**
-     * Get custom error messages for validator errors.
+     * Custom error messages for article query parameters.
      *
      * @return array<string, string>
      */
     public function messages(): array
     {
-        return [
-            'per_page.max' => 'Parameter per_page tidak boleh lebih dari 50 item.',
-            'per_page.integer' => 'Parameter per_page harus berupa bilangan bulat positif.',
-            'sort.in' => 'Parameter sort hanya menerima nilai "latest" atau "oldest".',
-            'search.max' => 'Kata kunci pencarian tidak boleh lebih dari :max karakter.',
-        ];
-    }
-
-    /**
-     * Get validated per_page with default fallback of 10.
-     */
-    public function getPerPage(): int
-    {
-        $perPage = (int) $this->input('per_page', 10);
-
-        return max(1, min(50, $perPage));
-    }
-
-    /**
-     * Get sort direction ('asc' for oldest, 'desc' for latest).
-     */
-    public function getSortDirection(): string
-    {
-        return $this->input('sort') === 'oldest' ? 'asc' : 'desc';
+        return array_merge(parent::messages(), [
+            'category.string' => 'Parameter category harus berupa teks.',
+            'category.max' => 'Parameter category tidak boleh lebih dari :max karakter.',
+        ]);
     }
 }

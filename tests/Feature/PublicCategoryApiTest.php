@@ -42,3 +42,13 @@ test('public categories list can filter by type parameter', function () {
         ->assertJsonCount(1, 'data')
         ->assertJsonPath('data.0.name', 'Artikel News');
 });
+
+test('public categories list rejects invalid or oversized type parameter', function () {
+    $this->getJson('/api/v1/categories?type='.str_repeat('a', 101))
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['type']);
+
+    $this->getJson('/api/v1/categories?type[]=article')
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['type']);
+});

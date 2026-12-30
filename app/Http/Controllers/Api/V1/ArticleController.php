@@ -18,15 +18,28 @@ class ArticleController extends Controller
      */
     public function index(ArticleIndexRequest $request): JsonResponse
     {
+        $search = trim((string) preg_replace('/\s+/u', ' ', (string) $request->input('search', '')));
+
+        $columns = [
+            'id',
+            'category_id',
+            'title',
+            'slug',
+            'excerpt',
+            'author_name',
+            'views',
+            'thumbnail',
+            'published_at',
+        ];
+
+        if ($search !== '') {
+            $columns[] = 'content';
+        }
+
         $query = Article::query()
             ->published()
-            ->with('category');
-
-        // Search by title
-        if ($request->filled('search')) {
-            $search = (string) $request->string('search')->trim();
-            $query->where('title', 'like', "%{$search}%");
-        }
+            ->select($columns)
+            ->with('category:id,name,slug');
 
         // Filter by category (slug or name)
         if ($request->filled('category')) {
@@ -37,8 +50,13 @@ class ArticleController extends Controller
             });
         }
 
-        // Whitelist sorting by publication date
-        $query->orderBy('published_at', $request->getSortDirection());
+        // Search across title, excerpt, and content with relevance ranking
+        if ($search !== '') {
+            $query->search($search, $request->getSortDirection());
+        } else {
+            // Whitelist sorting by publication date when search is inactive
+            $query->orderBy('published_at', $request->getSortDirection());
+        }
 
         // Paginate results with clamped per_page
         $articles = $query->paginate($request->getPerPage());
@@ -76,27 +94,52 @@ class ArticleController extends Controller
         ]);
     }
 
-    public function related(string $slug): JsonResponse
+    /**
+     * Display related published articles in the same category.
+     */
+    public function related(Request $request, string $slug): JsonResponse
     {
+        $validated = $request->validate([
+            'limit' => ['nullable', 'integer', 'min:1', 'max:20'],
+        ], [
+            'limit.integer' => 'Parameter limit harus berupa bilangan bulat positif.',
+            'limit.min' => 'Parameter limit minimal 1 item.',
+            'limit.max' => 'Parameter limit tidak boleh lebih dari 20 item.',
+        ]);
+
         $article = Article::query()
             ->published()
+            ->select(['id', 'category_id'])
             ->where('slug', $slug)
             ->first();
 
         if (! $article) {
             return response()->json([
                 'success' => false,
-                'message' => 'Article not found',
+                'message' => 'Artikel tidak ditemukan.',
             ], 404);
         }
 
+        $limit = (int) ($validated['limit'] ?? 5);
+
         $articles = Article::query()
             ->published()
-            ->with('category')
+            ->select([
+                'id',
+                'category_id',
+                'title',
+                'slug',
+                'excerpt',
+                'author_name',
+                'views',
+                'thumbnail',
+                'published_at',
+            ])
+            ->with('category:id,name,slug')
             ->where('category_id', $article->category_id)
             ->where('id', '!=', $article->id)
             ->orderByDesc('published_at')
-            ->limit(5)
+            ->limit($limit)
             ->get();
 
         return response()->json([
@@ -117,7 +160,7 @@ class ArticleController extends Controller
         if (! $article) {
             return response()->json([
                 'success' => false,
-                'message' => 'Article not found',
+                'message' => 'Artikel tidak ditemukan.',
             ], 404);
         }
 

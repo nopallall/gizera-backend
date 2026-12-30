@@ -92,7 +92,7 @@ test('public article detail returns 404 when slug not found', function () {
     $response->assertStatus(404)
         ->assertJson([
             'success' => false,
-            'message' => 'Article not found',
+            'message' => 'Artikel tidak ditemukan.',
         ]);
 });
 
@@ -431,9 +431,159 @@ test('related articles returns 404 when source article does not exist', function
         ->assertNotFound()
         ->assertJson([
             'success' => false,
-            'message' => 'Article not found',
+            'message' => 'Artikel tidak ditemukan.',
         ]);
 });
+
+test('related articles excludes scheduled and soft-deleted articles and orders by newest published_at', function () {
+    $category = Category::factory()->create();
+
+    $current = Article::factory()->published()->create([
+        'category_id' => $category->id,
+        'slug' => 'artikel-sumber',
+        'published_at' => now()->subDays(5),
+    ]);
+
+    $older = Article::factory()->published()->create([
+        'category_id' => $category->id,
+        'slug' => 'artikel-terkait-lama',
+        'published_at' => now()->subDays(3),
+    ]);
+
+    $newer = Article::factory()->published()->create([
+        'category_id' => $category->id,
+        'slug' => 'artikel-terkait-baru',
+        'published_at' => now()->subHour(),
+    ]);
+
+    Article::factory()->scheduled()->create([
+        'category_id' => $category->id,
+        'slug' => 'artikel-terjadwal',
+        'published_at' => now()->addDays(2),
+    ]);
+
+    $softDeleted = Article::factory()->published()->create([
+        'category_id' => $category->id,
+        'slug' => 'artikel-terhapus',
+        'published_at' => now()->subMinutes(10),
+    ]);
+    $softDeleted->delete();
+
+    $response = $this->getJson('/api/v1/articles/'.$current->slug.'/related')
+        ->assertOk()
+        ->assertJson([
+            'success' => true,
+            'message' => 'Related articles retrieved successfully',
+        ])
+        ->assertJsonCount(2, 'data')
+        ->assertJsonMissingPath('data.0.content');
+
+    expect(collect($response->json('data'))->pluck('slug')->all())
+        ->toBe([$newer->slug, $older->slug]);
+});
+
+test('related articles returns empty data array when no related articles exist', function () {
+    $categoryA = Category::factory()->create();
+    $categoryB = Category::factory()->create();
+
+    $current = Article::factory()->published()->create([
+        'category_id' => $categoryA->id,
+        'slug' => 'artikel-tunggal',
+    ]);
+
+    Article::factory()->published()->create([
+        'category_id' => $categoryB->id,
+        'slug' => 'artikel-kategori-berbeda',
+    ]);
+
+    $this->getJson('/api/v1/articles/'.$current->slug.'/related')
+        ->assertOk()
+        ->assertJson([
+            'success' => true,
+            'message' => 'Related articles retrieved successfully',
+            'data' => [],
+        ])
+        ->assertJsonCount(0, 'data');
+});
+
+test('related articles returns 404 when source article is unpublished or soft-deleted', function (string $state) {
+    $category = Category::factory()->create();
+
+    $article = match ($state) {
+        'draft' => Article::factory()->create([
+            'category_id' => $category->id,
+            'status' => 'draft',
+            'slug' => 'sumber-draft',
+        ]),
+        'scheduled' => Article::factory()->scheduled()->create([
+            'category_id' => $category->id,
+            'slug' => 'sumber-scheduled',
+            'published_at' => now()->addDays(2),
+        ]),
+        'deleted' => tap(Article::factory()->published()->create([
+            'category_id' => $category->id,
+            'slug' => 'sumber-deleted',
+        ]))->delete(),
+    };
+
+    $this->getJson('/api/v1/articles/'.$article->slug.'/related')
+        ->assertNotFound()
+        ->assertJson([
+            'success' => false,
+            'message' => 'Artikel tidak ditemukan.',
+        ]);
+})->with([
+    'draft' => ['draft'],
+    'scheduled' => ['scheduled'],
+    'soft-deleted' => ['deleted'],
+]);
+
+test('related articles respects configurable limit parameter', function () {
+    $category = Category::factory()->create();
+
+    $current = Article::factory()->published()->create([
+        'category_id' => $category->id,
+        'slug' => 'artikel-utama-limit',
+        'published_at' => now()->subDays(10),
+    ]);
+
+    $newest = Article::factory()->published()->create([
+        'category_id' => $category->id,
+        'slug' => 'terkait-1',
+        'published_at' => now()->subHour(),
+    ]);
+
+    $secondNewest = Article::factory()->published()->create([
+        'category_id' => $category->id,
+        'slug' => 'terkait-2',
+        'published_at' => now()->subHours(2),
+    ]);
+
+    Article::factory()->published()->create([
+        'category_id' => $category->id,
+        'slug' => 'terkait-3',
+        'published_at' => now()->subHours(3),
+    ]);
+
+    $response = $this->getJson('/api/v1/articles/'.$current->slug.'/related?limit=2')
+        ->assertOk()
+        ->assertJsonCount(2, 'data');
+
+    expect(collect($response->json('data'))->pluck('slug')->all())
+        ->toBe([$newest->slug, $secondNewest->slug]);
+});
+
+test('related articles validates limit parameter', function (string $query) {
+    $article = Article::factory()->published()->create();
+
+    $this->getJson('/api/v1/articles/'.$article->slug.'/related'.$query)
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['limit']);
+})->with([
+    'zero limit' => ['?limit=0'],
+    'exceeds max 20' => ['?limit=21'],
+    'non integer' => ['?limit=abc'],
+]);
 
 test('article detail uses title and excerpt as SEO fallback when SEO fields are empty', function () {
     $article = Article::factory()->published()->create([
@@ -451,4 +601,270 @@ test('article detail uses title and excerpt as SEO fallback when SEO fields are 
             'data.seo_description',
             'Panduan lengkap memahami teknologi digital.'
         );
+});
+
+test('search matches exact title, partial title, excerpt, and article content case-insensitively', function () {
+    $category = Category::factory()->create();
+
+    $exactTitle = Article::factory()->published()->create([
+        'category_id' => $category->id,
+        'title' => 'Transformasi Digital',
+        'excerpt' => 'Ringkasan umum perusahaan.',
+        'content' => '<p>Pembahasan umum mengenai operasional.</p>',
+        'published_at' => now()->subDays(4),
+    ]);
+
+    $partialTitle = Article::factory()->published()->create([
+        'category_id' => $category->id,
+        'title' => 'Strategi Transformasi Digital Modern',
+        'excerpt' => 'Ringkasan umum lainnya.',
+        'content' => '<p>Pembahasan lainnya.</p>',
+        'published_at' => now()->subDays(3),
+    ]);
+
+    $excerptMatch = Article::factory()->published()->create([
+        'category_id' => $category->id,
+        'title' => 'Inovasi Bisnis 2026',
+        'excerpt' => 'Panduan transformasi digital untuk UKM.',
+        'content' => '<p>Konten operasional bisnis.</p>',
+        'published_at' => now()->subDays(2),
+    ]);
+
+    $contentMatch = Article::factory()->published()->create([
+        'category_id' => $category->id,
+        'title' => 'Arsitektur Cloud Perusahaan',
+        'excerpt' => 'Membangun infrastruktur yang tangguh.',
+        'content' => '<p>Penerapan transformasi digital membutuhkan kesiapan infrastruktur.</p>',
+        'published_at' => now()->subDay(),
+    ]);
+
+    Article::factory()->published()->create([
+        'category_id' => $category->id,
+        'title' => 'Artikel Tidak Relevan',
+        'excerpt' => 'Topik kuliner nusantara.',
+        'content' => '<p>Resep masakan tradisional.</p>',
+        'published_at' => now()->subHour(),
+    ]);
+
+    $response = $this->getJson('/api/v1/articles?search=transformasi%20digital')
+        ->assertOk()
+        ->assertJsonCount(4, 'data')
+        ->assertJsonMissingPath('data.0.content');
+
+    expect(collect($response->json('data'))->pluck('id')->all())
+        ->toBe([$exactTitle->id, $partialTitle->id, $excerptMatch->id, $contentMatch->id]);
+});
+
+test('search orders equal relevance tier by publication date', function () {
+    $category = Category::factory()->create();
+
+    $olderPartial = Article::factory()->published()->create([
+        'category_id' => $category->id,
+        'title' => 'Panduan Kubernetes Lama',
+        'published_at' => now()->subDays(5),
+    ]);
+
+    $newerPartial = Article::factory()->published()->create([
+        'category_id' => $category->id,
+        'title' => 'Panduan Kubernetes Baru',
+        'published_at' => now()->subHour(),
+    ]);
+
+    $latestResponse = $this->getJson('/api/v1/articles?search=kubernetes&sort=latest')
+        ->assertOk();
+
+    expect(collect($latestResponse->json('data'))->pluck('id')->all())
+        ->toBe([$newerPartial->id, $olderPartial->id]);
+
+    $oldestResponse = $this->getJson('/api/v1/articles?search=kubernetes&sort=oldest')
+        ->assertOk();
+
+    expect(collect($oldestResponse->json('data'))->pluck('id')->all())
+        ->toBe([$olderPartial->id, $newerPartial->id]);
+});
+
+test('search generates contextual excerpt from matching content and sanitizes HTML without mutating stored data', function () {
+    $category = Category::factory()->create();
+    $longIntro = str_repeat('Kalimat pembuka tentang operasional bisnis dan tata kelola perusahaan. ', 5);
+    $matchingBody = '<p>'.$longIntro.'</p><h2>Implementasi</h2><p>Penerapan <strong>mikroservis</strong>&nbsp;&amp;&nbsp;<em>kontainer</em> meningkatkan skalabilitas sistem.</p>';
+
+    $article = Article::factory()->published()->create([
+        'category_id' => $category->id,
+        'title' => 'Arsitektur Sistem Modern',
+        'excerpt' => 'Ringkasan singkat mengenai arsitektur.',
+        'content' => $matchingBody,
+    ]);
+    $originalContent = $article->content;
+
+    $response = $this->getJson('/api/v1/articles?search=mikroservis')
+        ->assertOk()
+        ->assertJsonCount(1, 'data');
+
+    $returnedExcerpt = $response->json('data.0.excerpt');
+
+    expect($returnedExcerpt)
+        ->toContain('mikroservis')
+        ->toContain('kontainer')
+        ->not->toContain('<p>')
+        ->not->toContain('<strong>')
+        ->not->toContain('<h2>')
+        ->not->toContain('&nbsp;')
+        ->not->toContain('  ');
+
+    expect(mb_strlen($returnedExcerpt))->toBeLessThanOrEqual(170);
+
+    // Original stored excerpt and content remain untouched
+    $fresh = $article->fresh();
+    expect($fresh->excerpt)->toBe('Ringkasan singkat mengenai arsitektur.')
+        ->and($fresh->content)->toBe($originalContent);
+});
+
+test('search contextual excerpt falls back to stored excerpt or sanitized content preview when match is only in title', function () {
+    $category = Category::factory()->create();
+
+    Article::factory()->published()->create([
+        'category_id' => $category->id,
+        'title' => 'Fintech Masa Depan',
+        'excerpt' => 'Ringkasan tersimpan untuk pembaca.',
+        'content' => '<p>Konten artikel tidak menyebut kata kunci tersebut.</p>',
+        'published_at' => now()->subHour(),
+    ]);
+
+    Article::factory()->published()->create([
+        'category_id' => $category->id,
+        'title' => 'Ekosistem Fintech Nasional',
+        'excerpt' => null,
+        'content' => '<p>Pembahasan awal mengenai <strong>ekosistem</strong> pembayaran modern.</p>',
+        'published_at' => now()->subDays(2),
+    ]);
+
+    $response = $this->getJson('/api/v1/articles?search=Fintech')
+        ->assertOk()
+        ->assertJsonCount(2, 'data');
+
+    expect($response->json('data.0.excerpt'))->toBe('Ringkasan tersimpan untuk pembaca.')
+        ->and($response->json('data.1.excerpt'))->toBe('Pembahasan awal mengenai ekosistem pembayaran modern.');
+});
+
+test('search returns empty data array when no articles match', function () {
+    Article::factory()->published()->create([
+        'title' => 'Panduan Laravel',
+        'excerpt' => 'Ringkasan Laravel.',
+        'content' => '<p>Konten Laravel.</p>',
+    ]);
+
+    $this->getJson('/api/v1/articles?search=kata-kunci-tidak-ada-sama-sekali')
+        ->assertOk()
+        ->assertJson([
+            'success' => true,
+            'message' => 'Articles retrieved successfully',
+            'data' => [],
+            'meta' => [
+                'current_page' => 1,
+                'last_page' => 1,
+                'per_page' => 10,
+                'total' => 0,
+            ],
+        ]);
+});
+
+test('search handles special characters safely without treating SQL wildcards as match-all', function () {
+    $category = Category::factory()->create();
+
+    $matching = Article::factory()->published()->create([
+        'category_id' => $category->id,
+        'title' => 'Pertumbuhan 100% Digital',
+        'excerpt' => 'Laporan capaian 100% tahun ini.',
+        'content' => '<p>Target tercapai 100% pada kuartal keempat.</p>',
+    ]);
+
+    Article::factory()->published()->create([
+        'category_id' => $category->id,
+        'title' => 'Pertumbuhan 50 Persen',
+        'excerpt' => 'Laporan capaian biasa.',
+        'content' => '<p>Tidak ada simbol persen.</p>',
+    ]);
+
+    $this->getJson('/api/v1/articles?search='.urlencode('100%'))
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.id', $matching->id);
+});
+
+test('search combines with category filtering and pagination', function () {
+    $tech = Category::factory()->create(['name' => 'Teknologi', 'slug' => 'teknologi']);
+    $finance = Category::factory()->create(['name' => 'Keuangan', 'slug' => 'keuangan']);
+
+    Article::factory()->count(3)->published()->create([
+        'category_id' => $tech->id,
+        'title' => 'Otomatisasi Proses Bisnis',
+        'published_at' => now()->subDay(),
+    ]);
+
+    Article::factory()->published()->create([
+        'category_id' => $finance->id,
+        'title' => 'Otomatisasi Laporan Keuangan',
+        'published_at' => now()->subDay(),
+    ]);
+
+    $response = $this->getJson('/api/v1/articles?search=Otomatisasi&category=teknologi&per_page=2&page=2')
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('meta.current_page', 2)
+        ->assertJsonPath('meta.per_page', 2)
+        ->assertJsonPath('meta.total', 3)
+        ->assertJsonPath('meta.last_page', 2);
+
+    expect($response->json('data.0.category.slug'))->toBe('teknologi');
+});
+
+test('search excludes draft, scheduled, archived, and soft-deleted articles', function () {
+    $category = Category::factory()->create();
+
+    $published = Article::factory()->published()->create([
+        'category_id' => $category->id,
+        'title' => 'Strategi Keamanan Siber Publik',
+    ]);
+
+    Article::factory()->create([
+        'category_id' => $category->id,
+        'title' => 'Strategi Keamanan Siber Draft',
+        'status' => 'draft',
+    ]);
+
+    Article::factory()->scheduled()->create([
+        'category_id' => $category->id,
+        'title' => 'Strategi Keamanan Siber Terjadwal',
+        'published_at' => now()->addDays(2),
+    ]);
+
+    Article::factory()->archived()->create([
+        'category_id' => $category->id,
+        'title' => 'Strategi Keamanan Siber Arsip',
+    ]);
+
+    $deleted = Article::factory()->published()->create([
+        'category_id' => $category->id,
+        'title' => 'Strategi Keamanan Siber Terhapus',
+    ]);
+    $deleted->delete();
+
+    $this->getJson('/api/v1/articles?search=Keamanan%20Siber')
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.id', $published->id);
+});
+
+test('whitespace-only search preserves standard article listing and stored excerpt', function () {
+    $article = Article::factory()->published()->create([
+        'title' => 'Artikel Standar',
+        'excerpt' => 'Excerpt asli artikel.',
+        'content' => '<p>Konten panjang artikel standar.</p>',
+    ]);
+
+    $this->getJson('/api/v1/articles?search=%20%20%20')
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.id', $article->id)
+        ->assertJsonPath('data.0.excerpt', 'Excerpt asli artikel.');
 });

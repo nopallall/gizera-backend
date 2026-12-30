@@ -2,23 +2,23 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\CleansUpMediaFiles;
+use App\Support\HtmlSanitizer;
+use App\Support\MediaUrl;
 use Database\Factories\ArticleFactory;
-use HTMLPurifier;
-use HTMLPurifier_Config;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\SoftDeletes;
-use Illuminate\Support\Facades\Storage;
 
 class Article extends Model
 {
     /** @use HasFactory<ArticleFactory> */
-    use HasFactory, SoftDeletes;
+    use CleansUpMediaFiles, HasFactory, SoftDeletes;
 
     /**
-     * The model's default values for attributes.
+     * The attributes for the model.
      *
      * @var array<string, mixed>
      */
@@ -46,11 +46,6 @@ class Article extends Model
         'seo_description',
     ];
 
-    /**
-     * Get the attributes that should be cast.
-     *
-     * @return array<string, string>
-     */
     protected function casts(): array
     {
         return [
@@ -69,12 +64,6 @@ class Article extends Model
         return $this->belongsTo(Category::class);
     }
 
-    /**
-     * Scope a query to only include published articles.
-     *
-     * @param  Builder<Article>  $query
-     * @return Builder<Article>
-     */
     public function scopePublished(Builder $query): Builder
     {
         return $query->where('status', 'published')
@@ -82,37 +71,57 @@ class Article extends Model
             ->where('published_at', '<=', now());
     }
 
-    /**
-     * Scope a query to only include draft articles.
-     *
-     * @param  Builder<Article>  $query
-     * @return Builder<Article>
-     */
     public function scopeDraft(Builder $query): Builder
     {
         return $query->where('status', 'draft');
     }
 
-    /**
-     * Scope a query to only include scheduled articles.
-     *
-     * @param  Builder<Article>  $query
-     * @return Builder<Article>
-     */
     public function scopeScheduled(Builder $query): Builder
     {
         return $query->where('status', 'scheduled');
     }
 
-    /**
-     * Scope a query to only include archived articles.
-     *
-     * @param  Builder<Article>  $query
-     * @return Builder<Article>
-     */
     public function scopeArchived(Builder $query): Builder
     {
         return $query->where('status', 'archived');
+    }
+
+    /**
+     * Filter and rank articles by keyword relevance across title, excerpt, and content.
+     */
+    public function scopeSearch(Builder $query, string $keyword, string $sortDirection = 'desc'): Builder
+    {
+        $normalized = trim((string) preg_replace('/\s+/u', ' ', $keyword));
+
+        if ($normalized === '') {
+            return $query;
+        }
+
+        $lowerKeyword = mb_strtolower($normalized);
+        $escapedKeyword = str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $lowerKeyword);
+        $likePattern = "%{$escapedKeyword}%";
+        $direction = strtolower($sortDirection) === 'asc' ? 'asc' : 'desc';
+
+        return $query
+            ->where(function (Builder $subQuery) use ($likePattern): void {
+                $subQuery->whereRaw("LOWER(title) LIKE ? ESCAPE '!'", [$likePattern])
+                    ->orWhere(function (Builder $excerptQuery) use ($likePattern): void {
+                        $excerptQuery->whereNotNull('excerpt')
+                            ->whereRaw("LOWER(excerpt) LIKE ? ESCAPE '!'", [$likePattern]);
+                    })
+                    ->orWhereRaw("LOWER(content) LIKE ? ESCAPE '!'", [$likePattern]);
+            })
+            ->orderByRaw(
+                "CASE
+                    WHEN LOWER(title) = ? THEN 1
+                    WHEN LOWER(title) LIKE ? ESCAPE '!' THEN 2
+                    WHEN excerpt IS NOT NULL AND LOWER(excerpt) LIKE ? ESCAPE '!' THEN 3
+                    WHEN LOWER(content) LIKE ? ESCAPE '!' THEN 4
+                    ELSE 5
+                END ASC",
+                [$lowerKeyword, $likePattern, $likePattern, $likePattern]
+            )
+            ->orderBy('published_at', $direction);
     }
 
     /**
@@ -120,61 +129,32 @@ class Article extends Model
      */
     public function getThumbnailUrlAttribute(): ?string
     {
-        if (blank($this->thumbnail)) {
-            return null;
-        }
-
-        if (filter_var($this->thumbnail, FILTER_VALIDATE_URL)) {
-            return $this->thumbnail;
-        }
-
-        return Storage::disk('public')->url($this->thumbnail);
+        return MediaUrl::resolve($this->thumbnail);
     }
 
     /**
-     * Mutator to sanitize HTML content before saving.
+     * Sanitize HTML content before saving.
      */
     public function setContentAttribute(?string $value): void
     {
-        $this->attributes['content'] = self::sanitizeHtml($value);
+        $this->attributes['content'] = HtmlSanitizer::sanitize($value);
     }
 
     /**
-     * Sanitize HTML content using HTML Purifier.
+     * Backward-compatible HTML sanitization method.
      */
     public static function sanitizeHtml(?string $html): ?string
     {
-        if ($html === null || $html === '') {
-            return $html;
-        }
+        return HtmlSanitizer::sanitize($html);
+    }
 
-        $config = HTMLPurifier_Config::createDefault();
-
-        $config->set(
-            'HTML.Allowed',
-            'p,br,strong,b,em,i,u,s,ul,ol,li,'.
-            'h1,h2,h3,h4,h5,h6,blockquote,pre,code,'.
-            'a[href|title|target],img[src|alt|title|width|height]'
-        );
-
-        $config->set('URI.AllowedSchemes', [
-            'http' => true,
-            'https' => true,
-            'mailto' => true,
-        ]);
-
-        $config->set('HTML.TargetBlank', true);
-
-        $cachePath = storage_path('framework/cache/htmlpurifier');
-
-        if (! is_dir($cachePath)) {
-            mkdir($cachePath, 0755, true);
-        }
-
-        $config->set('Cache.SerializerPath', $cachePath);
-
-        $purifier = new HTMLPurifier($config);
-
-        return $purifier->purify($html);
+    /**
+     * @return array<string, string>
+     */
+    protected function mediaAttributes(): array
+    {
+        return [
+            'thumbnail' => (string) config('media.thumbnail.disk', 'public'),
+        ];
     }
 }

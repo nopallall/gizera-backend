@@ -17,7 +17,7 @@ class EditArticle extends EditRecord
 
     public function getMaxContentWidth(): Width|string|null
     {
-        return Width::Full;
+        return Width::SevenExtraLarge;
     }
 
     protected function getHeaderActions(): array

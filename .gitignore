@@ -1,5 +1,5 @@
-/.phpunit.cache
-/bootstrap/ssr
+/.phpunit.cache/
+/bootstrap/ssr/
 /node_modules
 /public/build
 /public/css/filament
@@ -45,3 +45,12 @@ yarn-error.log
 /boost.json
 /opencode.json
 /opencode.jsonc
+/docs
+/Gizera Web
+
+# Database local files
+/database/*.sqlite
+/database/*.sqlite-*
+
+# Project archives
+*.zip

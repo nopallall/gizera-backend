@@ -14,7 +14,7 @@ class CreateArticle extends CreateRecord
 
     public function getMaxContentWidth(): Width|string|null
     {
-        return Width::Full;
+        return Width::SevenExtraLarge;
     }
 
     protected function getRedirectUrl(): string
